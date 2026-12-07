@@ -393,6 +393,35 @@ final class WindowRailChecks {
 }
 
 let checks = WindowRailChecks()
+// The cmux auxiliary dialog has a real ID but no independent document identity.
+func includesWindow(subrole: String? = kAXDialogSubrole, title: String? = "", level: Int? = 3,
+                    spaces: Bool? = false, close: Bool? = false, modal: Bool? = false,
+                    focused: Bool = false, id: CGWindowID? = 42) -> Bool {
+    WindowFilter.isUserWindow(id: id, subrole: subrole, title: title, level: level,
+                              hasSpaceMembership: spaces, hasCloseButton: close,
+                              isModal: modal, isFocused: focused)
+}
+expectFalse(includesWindow())
+expectFalse(includesWindow(subrole: kAXStandardWindowSubrole, title: "Item-0", id: 0))
+// Contexts retains both untitled standard windows and standard floating windows.
+expectTrue(includesWindow(subrole: kAXStandardWindowSubrole))
+expectTrue(includesWindow(subrole: kAXStandardWindowSubrole, title: "Item-0"))
+expectTrue(includesWindow(subrole: kAXStandardWindowSubrole, title: "cmux"))
+expectTrue(includesWindow(subrole: kAXStandardWindowSubrole, id: nil))
+expectTrue(includesWindow(id: nil))
+// Retain dialogs when any evidence suggests a usable window, or is unavailable.
+expectTrue(includesWindow(title: "Inspector"))
+expectTrue(includesWindow(title: nil))
+expectTrue(includesWindow(level: 0))
+expectTrue(includesWindow(level: nil))
+expectTrue(includesWindow(spaces: true))
+expectTrue(includesWindow(spaces: nil))
+expectTrue(includesWindow(close: true))
+expectTrue(includesWindow(close: nil))
+expectTrue(includesWindow(modal: true))
+expectTrue(includesWindow(modal: nil))
+expectTrue(includesWindow(focused: true))
+print("PASS: auxiliary-window filtering preserves standard, titled, modal and uncertain windows")
 checks.testSpaceGroupingDoesNotInventMembershipOrDuplicatePinnedWindows()
 checks.testUnavailableSpaceAPIUsesExplicitFallback()
 checks.testSelectionWrapsWithoutMovingCurrentWindowMarker()

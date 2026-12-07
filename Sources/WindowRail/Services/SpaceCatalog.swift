@@ -63,13 +63,15 @@ final class SpaceCatalog {
     func id(for window: AXUIElement) -> CGWindowID? {
         guard let windowNumber else { return nil }
         var id: CGWindowID = 0
-        guard windowNumber(window, &id) == 0, id != 0 else { return nil }
+        // nil means the lookup failed; zero means AX explicitly reported no
+        // WindowServer window. Only the latter is evidence for filtering.
+        guard windowNumber(window, &id) == 0 else { return nil }
         return id
     }
-    func memberships(for id: CGWindowID?) -> [UInt64] {
-        guard let id, let connection, let copyMembership,
+    func memberships(for id: CGWindowID?) -> [UInt64]? {
+        guard let id, id != 0, let connection, let copyMembership,
               let result = copyMembership(connection(), 7, [NSNumber(value: id)] as CFArray)?.takeRetainedValue(),
-              let numbers = result as? [NSNumber] else { return [] }
+              let numbers = result as? [NSNumber] else { return nil }
         return numbers.map(\.uint64Value)
     }
     func groups(for entries: [WindowEntry]) -> [SidebarGroup] {

@@ -51,11 +51,12 @@ final class WindowModel: ObservableObject {
             var scanMembership = savedMembership
             spaceCatalog.refresh()
             var result: [WindowEntry] = []
+            let levels = WindowFilter.windowLevels()
             let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
             for app in NSWorkspace.shared.runningApplications where app.processIdentifier != getpid()
                 && (app.activationPolicy == .regular || app.processIdentifier == frontPID) {
                 let windows = trusted
-                    ? readWindows(of: app, includeFocused: app.processIdentifier == frontPID).entries : []
+                    ? readWindows(of: app, includeFocused: app.processIdentifier == frontPID, levels: levels).entries : []
                 if windows.isEmpty {
                     result.append(WindowEntry(id: "app:\(app.processIdentifier)", pid: app.processIdentifier,
                                               app: app, window: nil, title: app.localizedName ?? L10n.text(.appFallback)))
@@ -87,7 +88,8 @@ final class WindowModel: ObservableObject {
             }
         }
     }
-    private func readWindows(of app: NSRunningApplication, includeFocused: Bool) -> (entries: [WindowEntry], focusedID: String?) {
+    private func readWindows(of app: NSRunningApplication, includeFocused: Bool,
+                             levels: [CGWindowID: Int] = WindowFilter.windowLevels()) -> (entries: [WindowEntry], focusedID: String?) {
         let pid = app.processIdentifier
         let root = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(root, 0.08)
@@ -103,8 +105,27 @@ final class WindowModel: ObservableObject {
         for window in windows {
             AXUIElementSetMessagingTimeout(window, 0.05)
             let subrole = attribute(window, kAXSubroleAttribute) as? String
+            // AXWindows can contain menu-bar/accessory objects advertised as
+            // standard windows (e.g. cmux Item-0 with window number 0).
+            // Exclude confirmed zero IDs, but keep the previous AX identity
+            // fallback if the SPI itself is unavailable or a request fails.
             let windowID = spaceCatalog.id(for: window)
+            guard windowID != 0 else { continue }
+            let membership = spaceCatalog.memberships(for: windowID)
+            let spaceIDs = membership ?? []
+            let level = windowID.flatMap { levels[$0] }
             let isFocused = focused.map { CFEqual($0, window) } ?? false
+            let rawTitle = attribute(window, kAXTitleAttribute) as? String
+            let needsPanelCheck = subrole == kAXDialogSubrole && rawTitle?.isEmpty == true
+                && membership?.isEmpty == true && level.map { $0 > 0 } == true && !isFocused
+            if needsPanelCheck {
+                guard WindowFilter.isUserWindow(id: windowID, subrole: subrole, title: rawTitle,
+                                                level: level,
+                                                hasSpaceMembership: membership.map { !$0.isEmpty },
+                                                hasCloseButton: WindowFilter.closeButtonPresence(of: window),
+                                                isModal: attribute(window, kAXModalAttribute) as? Bool,
+                                                isFocused: isFocused) else { continue }
+            }
             if subrole != kAXStandardWindowSubrole && subrole != kAXDialogSubrole {
                 // Some apps leave the subrole unset on otherwise ordinary windows.
                 guard windowID != nil, subrole == nil || subrole == kAXUnknownSubrole,
@@ -114,11 +135,11 @@ final class WindowModel: ObservableObject {
             let id = "\(pid):\(windowID.map(String.init) ?? String(CFHash(window)))"
             if isFocused { focusedID = id }
             guard seen.insert(id).inserted else { continue }
-            let title = (attribute(window, kAXTitleAttribute) as? String).flatMap { $0.isEmpty ? nil : $0 }
+            let title = rawTitle.flatMap { $0.isEmpty ? nil : $0 }
                 ?? app.localizedName ?? L10n.text(.windowFallback)
             result.append(WindowEntry(id: id, pid: pid, app: app, window: window, title: title,
                 fullScreen: (attribute(window, "AXFullScreen") as? Bool) == true,
-                spaceIDs: spaceCatalog.memberships(for: windowID)))
+                spaceIDs: spaceIDs))
         }
         if includeFocused {
             SwitchTiming.record("Front application \(pid) exposed \(windows.count) AX windows, usable \(result.count)")
